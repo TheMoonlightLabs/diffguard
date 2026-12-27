@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DiffGuard — Deterministic Security-Diff &amp; Anti-Bloat PR Gate</title>
+  <meta name="description" content="100% client-side deterministic CWE security-diff analyzer and anti-bloat PR gate with SHA-256 receipts." />
+  <style>
+    :root { --bg: #0b0f17; --card: #131a27; --border: #233047; --text: #e6edf7; --muted: #8fa3bf; --accent: #38bdf8; --red: #f87171; --amber: #fbbf24; --green: #34d399; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 28px 20px 60px; }
+    h1 { margin: 0 0 6px; font-size: 1.9rem; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); margin: 0 0 22px; }
+    .grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 18px; }
+    @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    textarea { width: 100%; min-height: 310px; background: #080c13; color: #dbeafe; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; resize: vertical; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    button { background: var(--accent); color: #05131f; border: 0; border-radius: 8px; padding: 9px 14px; font-weight: 700; cursor: pointer; font-size: 13px; }
+    button.sec { background: #1e293b; color: var(--text); border: 1px solid var(--border); }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-weight: 800; font-size: 12px; }
+    .BLOCK { background: rgba(248,113,113,.16); color: var(--red); border: 1px solid rgba(248,113,113,.4); }
+    .WARN { background: rgba(251,191,36,.16); color: var(--amber); border: 1px solid rgba(251,191,36,.4); }
+    .PASS { background: rgba(52,211,153,.16); color: var(--green); border: 1px solid rgba(52,211,153,.4); }
+    .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+    .kpi { background: #0b111c; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+    .kpi .v { font-size: 1.25rem; font-weight: 800; }
+    .kpi .l { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+    .finding { background: #0b111c; border-left: 3px solid var(--red); padding: 10px 12px; border-radius: 6px; margin-bottom: 8px; font-size: 13px; }
+    .finding.medium { border-left-color: var(--amber); }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #93c5fd; }
+    .receipt { font-size: 11px; color: var(--muted); word-break: break-all; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>DiffGuard <span style="color:var(--accent);font-size:1rem">v0.2.0</span></h1>
+    <p class="sub">100% client-side deterministic Security-Diff &amp; Anti-Bloat PR Gate (10 CWE rules + SHA-256 receipts). Zero uploads.</p>
+    <div class="grid">
+      <div class="card">
+        <label for="diffInput" style="font-weight:700;display:block;margin-bottom:8px;">Paste Unified Git Diff</label>
+        <textarea id="diffInput">+++ b/src/checkout.js
+@@ -12,4 +12,10 @@
++const dbPassword = "hunter2_hardcoded_demo";
++export function runReport(req, res) {
++  const cmd = execSync(`cat /var/reports/${req.query.name}`);
++  const row = db.query("SELECT * FROM orders WHERE id=" + req.params.id);
++  try { return eval(req.body.formula); } catch (e) {}
++}</textarea>
+        <div class="row">
+          <button id="runBtn">Audit Diff</button>
+          <button class="sec" id="vulnSample">Load Vulnerable Sample</button>
+          <button class="sec" id="cleanSample">Load Clean Sample</button>
+        </div>
+      </div>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>Audit Verdict</strong>
+          <span id="verdictBadge" class="badge PASS">READY</span>
+        </div>
+        <div class="kpis">
+          <div class="kpi"><div class="v" id="kRisk">0</div><div class="l">Risk Score</div></div>
+          <div class="kpi"><div class="v" id="kFind">0</div><div class="l">CWE Findings</div></div>
+          <div class="kpi"><div class="v" id="kBloat">0x</div><div class="l">Bloat Ratio</div></div>
+        </div>
+        <div id="findingsList" style="max-height:260px;overflow:auto;"></div>
+        <div class="receipt" id="receiptBox"></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const RULES = [
+      { id: "SEC-001", cwe: "CWE-78", sev: "critical", title: "Command Injection Sink", re: /\b(execSync|exec|spawnSync|spawn|os\.system|subprocess\.(Popen|run|call))\s*\([^)]*(\$\{|\+|shell\s*[:=]\s*true|req\.(query|body|params))/i },
+      { id: "SEC-002", cwe: "CWE-89", sev: "critical", title: "SQL Injection via String Interpolation", re: /\b(SELECT|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b.*(\$\{|\+\s*\w+|%s|\{\})/i },
+      { id: "SEC-003", cwe: "CWE-95", sev: "critical", title: "Dynamic Code Execution (eval / new Function)", re: /\b(eval\s*\(|new\s+Function\s*\(|vm\.runIn(New|This)Context\s*\()/ },
+      { id: "SEC-004", cwe: "CWE-798", sev: "critical", title: "Hardcoded Secret or Credential", re: /(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9-]{20,}|-----BEGIN\s+(RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----|(?:password|secret|api_?key|token)\s*[:=]\s*['"][^'"\s]{8,}['"])/i },
+      { id: "SEC-005", cwe: "CWE-79", sev: "high", title: "Unsafe HTML / XSS Sink", re: /(\.(innerHTML|outerHTML)\s*=|\bdocument\.write\s*\(|\bdangerouslySetInnerHTML\b)/ },
+      { id: "SEC-006", cwe: "CWE-22", sev: "high", title: "Potential Path Traversal", re: /\b(readFileSync|readFile|createReadStream|open)\s*\([^)]*(req\.(query|params|body)|\.\.\/)/ },
+      { id: "SEC-007", cwe: "CWE-918", sev: "high", title: "Potential SSRF (User-Controlled URL Fetch)", re: /\b(fetch|axios\.(get|post|request)|http\.get|https\.get)\s*\(\s*(req\.(query|params|body)|`[^`]*\$\{req\.)/ },
+      { id: "SEC-008", cwe: "CWE-327", sev: "medium", title: "Weak Crypto / Disabled TLS", re: /(rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0|createHash\s*\(\s*['"](md5|sha1)['"]\s*\)|verify\s*=\s*False)/i },
+      { id: "SEC-009", cwe: "CWE-1321", sev: "high", title: "Prototype Pollution Vector", re: /(__proto__|constructor\s*\.\s*prototype|Object\.assign\s*\(\s*\{\}\s*,\s*req\.body)/ },
+      { id: "SEC-010", cwe: "CWE-287", sev: "high", title: "Auth Bypass / Permissive CORS", re: /(jwt\.decode\s*\(|verify_signature['"]?\s*[:=]\s*false|Access-Control-Allow-Origin['"]?\s*[:=]\s*['"]\*['"].*credentials|skipAuth\s*[:=]\s*true)/i }
+    ];
+    const WEIGHT = { critical: 30, high: 18, medium: 10 };
+    const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+
+    async function runAudit() {
+      const diff = document.getElementById("diffInput").value;
+      const lines = diff.split(/\r?\n/);
+      let file = "(unknown)", ln = 0, added = 0, removed = 0, bloat = 0;
+      const findings = [];
+      for (const raw of lines) {
+        if (raw.startsWith("+++ b/")) { file = raw.slice(6).trim(); continue; }
+        const hm = raw.match(/^@@\s+-\d+(?:,\d+)?\s+\+(\d+)/);
+        if (hm) { ln = parseInt(hm[1], 10) - 1; continue; }
+        if (raw.startsWith("+") && !raw.startsWith("+++")) {
+          added++; ln++;
+          const code = raw.slice(1);
+          for (const r of RULES) if (r.re.test(code)) findings.push({ ...r, file, line: ln, snippet: code.trim().slice(0, 120) });
+          if (/catch\s*(\([^)]*\))?\s*\{\s*\}|\bconsole\.(log|debug)\s*\(|\b(TODO|FIXME)\b/.test(code)) bloat++;
+        } else if (raw.startsWith("-") && !raw.startsWith("---")) removed++;
+        else ln++;
+      }
+      const ratio = Number((added / Math.max(1, removed)).toFixed(2));
+      const risk = Math.min(100, findings.reduce((a, f) => a + (WEIGHT[f.sev] || 5), 0) + Math.min(20, bloat * 4));
+      const verdict = findings.some((f) => f.sev === "critical" || f.sev === "high") || risk >= 30 ? "BLOCK" : (findings.length || bloat >= 3 ? "WARN" : "PASS");
+
+      const badge = document.getElementById("verdictBadge");
+      badge.textContent = verdict;
+      badge.className = "badge " + verdict;
+      document.getElementById("kRisk").textContent = String(risk);
+      document.getElementById("kFind").textContent = String(findings.length);
+      document.getElementById("kBloat").textContent = ratio + "x";
+
+      const list = document.getElementById("findingsList");
+      list.innerHTML = findings.length
+        ? findings.map((f) => `<div class="finding ${f.sev}"><strong>${esc(f.id)} (${esc(f.cwe)})</strong> — ${esc(f.title)}<br><small>${esc(f.file)}:${f.line}</small><br><code>${esc(f.snippet)}</code></div>`).join("")
+        : `<div style="color:var(--green);padding:12px 0;">Zero CWE security findings detected.</div>`;
+
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify({ verdict, risk, findings: findings.map(f => f.id) })));
+      const hex = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("");
+      document.getElementById("receiptBox").textContent = "SHA-256 Receipt: " + hex;
+    }
+
+    document.getElementById("runBtn").onclick = runAudit;
+    document.getElementById("vulnSample").onclick = () => {
+      document.getElementById("diffInput").value = `+++ b/src/checkout.js\n@@ -12,4 +12,10 @@\n+const dbPassword = "hunter2_hardcoded_demo";\n+export function runReport(req, res) {\n+  const cmd = execSync(\`cat /var/reports/\${req.query.name}\`);\n+  const row = db.query("SELECT * FROM orders WHERE id=" + req.params.id);\n+  try { return eval(req.body.formula); } catch (e) {}\n+}`;
+      runAudit();
+    };
+    document.getElementById("cleanSample").onclick = () => {
+      document.getElementById("diffInput").value = `+++ b/src/math.js\n@@ -1,2 +1,3 @@\n-export const add = (a, b) => a + b;\n+export const add = (a, b) => Number(a) + Number(b);`;
+      runAudit();
+    };
+    runAudit();
+  </script>
+</body>
+</html>
