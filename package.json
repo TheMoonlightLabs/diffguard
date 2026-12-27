@@ -1,0 +1,21 @@
+{
+  "name": "diffguard",
+  "version": "0.1.0",
+  "description": "Deterministic Security-Diff & Anti-Bloat PR Gate (sig-016)",
+  "type": "module",
+  "main": "./src/analyzer.mjs",
+  "bin": {
+    "diffguard": "./bin/diffguard.mjs"
+  },
+  "exports": {
+    ".": "./src/analyzer.mjs",
+    "./worker": "./src/worker.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/diffguard.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "license": "MIT"
+}
